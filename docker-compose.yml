@@ -1,0 +1,10 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rational-subdivision-workbench:latest
+    container_name: rational-subdivision-workbench
+    ports:
+      - "8080:80"
+    restart: unless-stopped
