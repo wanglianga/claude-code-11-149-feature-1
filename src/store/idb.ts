@@ -13,6 +13,8 @@ const DB_VERSION = 1;
 const STORE_PROJECTS = 'projects';
 const STORE_META = 'meta';
 export const AUTOSAVE_KEY = 'autosave-current';
+/** 配色规格 + 最近一次完整搜索结果（不含临时预览；刷新后按指纹校验再恢复）。 */
+export const COLORING_STATE_KEY = 'coloring-state';
 
 export interface SavedProjectRecord {
   id: string;
@@ -123,4 +125,25 @@ export async function loadAutosave(): Promise<ProjectDoc | null> {
   const doc = parseDoc(meta.docJson);
   rebuildAndVerify(doc);
   return doc;
+}
+
+/** 保存配色规格与搜索结果（独立于工程文档；临时预览不在此保存）。 */
+export async function saveColoringState<T>(state: T): Promise<void> {
+  await setMeta(COLORING_STATE_KEY, { ...state, savedAt: new Date().toISOString() });
+}
+
+/** 读回配色状态；无记录返回 null。调用方须按地图/规格指纹再校验，失配即丢弃。 */
+export async function loadColoringState<T>(): Promise<(T & { savedAt?: string }) | null> {
+  const meta = await getMeta<T & { savedAt?: string }>(COLORING_STATE_KEY);
+  return meta ?? null;
+}
+
+export async function clearColoringState(): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const txn = db.transaction(STORE_META, 'readwrite');
+    const req = txn.objectStore(STORE_META).delete(COLORING_STATE_KEY);
+    req.onsuccess = () => { resolve(); db.close(); };
+    req.onerror = () => { reject(req.error ?? new Error('清除配色状态失败')); db.close(); };
+  });
 }

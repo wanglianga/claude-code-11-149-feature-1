@@ -2,7 +2,7 @@
 /**
  * DOM 级 UI 接线测试：在 jsdom 中挂载真实 App，点击「基准演练」，
  * 验证 React 事件 → Workbench store → core 事务 → 区域清单渲染的完整链路，
- * 并验证撤销/重做与核验弹窗。几何正确性由 workbench.test.ts 的 35 项断言保证。
+ * 并验证撤销/重做与核验弹窗。几何正确性由 workbench.test.ts 的核验断言保证。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import 'fake-indexeddb/auto';
@@ -16,6 +16,7 @@ import {
   stepVertical4,
   stepVertical8,
 } from '../src/core/scenario';
+import { buildThreeStripePath } from '../src/core/color-scenario';
 import { pt } from '../src/core/geom';
 import { R } from '../src/core/rat';
 
@@ -40,7 +41,15 @@ describe('App DOM 交互接线', () => {
     root = createRoot(container);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // 卸载前显式排空防抖自动保存与配色持久化（在 act 内吸收其 store 补丁）
+    await act(async () => {
+      await workbench.flushAutosave();
+      await workbench.persistColoringState();
+    });
+    await act(async () => {
+      await sleep(80);
+    });
     act(() => {
       root.unmount();
     });
@@ -51,6 +60,8 @@ describe('App DOM 交互接线', () => {
   it('初始渲染区域清单；点击基准演练后出现合并中块，撤销回退为四个中块', async () => {
     await act(async () => {
       root.render(<App />);
+      await workbench.whenReady();
+      await workbench.flushAutosave();
     });
     await act(async () => {
       await sleep(80); // 等待 IndexedDB init
@@ -92,11 +103,16 @@ describe('App DOM 交互接线', () => {
       workbench.redo();
     });
     expect(workbench.state.doc.regions).toHaveLength(3);
+    await act(async () => {
+      await workbench.flushAutosave();
+    });
   });
 
-  it('核验弹窗运行 35 项检查并展示全部通过，可关闭', async () => {
+  it('核验弹窗运行核心 54 项检查并展示全部通过，可关闭', async () => {
     await act(async () => {
       root.render(<App />);
+      await workbench.whenReady();
+      await workbench.flushAutosave();
     });
     await act(async () => {
       await sleep(60);
@@ -113,7 +129,7 @@ describe('App DOM 交互接线', () => {
     await act(async () => {
       await sleep(120);
     });
-    expect(container.textContent).toContain('全部 31 项核心检查通过');
+    expect(container.textContent).toContain('全部 54 项核心检查通过');
 
     const closeBtn = [...container.querySelectorAll('.modal-head button')].find(
       (b) => b.getAttribute('aria-label') === '关闭',
@@ -142,19 +158,120 @@ describe('App DOM 交互接线', () => {
 
     await act(async () => {
       root.render(<App />);
+      await workbench.whenReady();
+      await workbench.flushAutosave();
     });
     await act(async () => {
       await sleep(60);
     });
 
     const countBefore = workbench.state.doc.regions.length;
-    const res = workbench.split({ regionId: 'R-W', points: badPoly, opId: 'OP-DOM-BAD' });
-    expect(res.ok).toBe(false);
+    let res: ReturnType<typeof workbench.split>;
+    await act(async () => {
+      res = workbench.split({ regionId: 'R-W', points: badPoly, opId: 'OP-DOM-BAD' });
+    });
+    expect(res!.ok).toBe(false);
     expect(workbench.state.doc.regions.length).toBe(countBefore);
 
     await act(async () => {
       await sleep(60);
     });
     expect(container.textContent).toContain('拒绝');
+    await act(async () => {
+      await sleep(600); // 等 loadDoc 的 500ms 自动保存定时器落定，避免 act 泄漏
+    });
+  });
+
+  it('自动着色：打开工作台→穷尽搜索→临时预览不改工程→原子确认改色→取消/失败保原色', async () => {
+    workbench.loadDoc(buildThreeStripePath(), 'DOM 着色测试载入三竖条');
+    await act(async () => {
+      root.render(<App />);
+      await workbench.whenReady();
+      await workbench.flushAutosave();
+    });
+    await act(async () => {
+      await sleep(60);
+    });
+
+    const openBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('自动着色'));
+    expect(openBtn).toBeTruthy();
+    await act(async () => {
+      openBtn!.click();
+      await sleep(40);
+    });
+    expect(container.textContent).toContain('分区自动着色');
+
+    const searchBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('完整穷尽搜索')) as HTMLButtonElement;
+    await act(async () => {
+      searchBtn.click();
+      await sleep(60);
+    });
+    // 省色优先最优：2 色、改 1 区
+    expect(container.textContent).toContain('完整穷尽得最优候选');
+    expect(workbench.state.coloring.result?.best?.usedColorCount).toBe(2);
+    expect(workbench.state.coloring.result?.best?.changeCount).toBe(1);
+
+    // 预览候选：工程颜色不变
+    const originalColors = workbench.state.doc.regions.map((x) => `${x.id}:${x.color}`).join('|');
+    const previewBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('预览候选')) as HTMLButtonElement;
+    await act(async () => {
+      previewBtn.click();
+      await sleep(40);
+    });
+    expect(workbench.effectivePreviewRgb()).not.toBeNull();
+    expect(workbench.state.doc.regions.map((x) => `${x.id}:${x.color}`).join('|')).toBe(originalColors);
+
+    // 原子确认
+    const confirmBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('原子确认')) as HTMLButtonElement;
+    await act(async () => {
+      confirmBtn.click();
+      await sleep(60);
+    });
+    const after = Object.fromEntries(workbench.state.doc.regions.map((x) => [x.id, x.color]));
+    expect(after['R-S1']).toBe('#e03131');
+    expect(after['R-S2']).toBe('#1c7ed6');
+    expect(after['R-S3']).toBe('#e03131');
+    // 确认进入撤销栈，可回退原色
+    await act(async () => {
+      workbench.undo();
+    });
+    await act(async () => {
+      await sleep(600); // 等确认触发的 500ms 自动保存定时器落定，避免 act 泄漏
+    });
+    expect(workbench.state.doc.regions.map((x) => `${x.id}:${x.color}`).join('|')).toBe(originalColors);
+  });
+
+  it('三邻接环 K=2 演示完整穷尽无解，界面明确提示确无可着色方案', async () => {
+    workbench.loadDoc(buildThreeStripePath(), 'DOM 无解演示前置载入');
+    await act(async () => {
+      root.render(<App />);
+      await workbench.whenReady();
+      await workbench.flushAutosave();
+    });
+    await act(async () => {
+      await sleep(40);
+    });
+    await act(async () => {
+      ([...container.querySelectorAll('button')].find((b) => b.textContent?.includes('自动着色')) as HTMLButtonElement).click();
+    });
+    const demoBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('三邻接环')) as HTMLButtonElement;
+    await act(async () => {
+      demoBtn.click();
+      await sleep(40);
+    });
+    const searchBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('完整穷尽搜索')) as HTMLButtonElement;
+    await act(async () => {
+      searchBtn.click();
+      await sleep(60);
+    });
+    expect(workbench.state.coloring.result?.status).toBe('unsat');
+    expect(workbench.state.coloring.result?.exhaustive).toBe(true);
+    expect(container.textContent).toContain('确无可着色方案');
+    // 无解时没有最优候选，原子确认按钮不渲染（不能确认空方案）
+    const confirmBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('原子确认'));
+    expect(confirmBtn).toBeUndefined();
+    await act(async () => {
+      await sleep(650); // 等 loadDoc 的自动保存定时器与 IndexedDB 写队列落定
+    });
   });
 });

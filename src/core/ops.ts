@@ -31,6 +31,11 @@ import {
   type ValidationReport,
 } from './topology';
 import {
+  reverifyColoring,
+  type ColorCatalogEntry,
+  type ColoringObjective,
+} from './coloring';
+import {
   canonicalKey,
   type AreaSnapshot,
   type EdgeProvenance,
@@ -737,4 +742,97 @@ export function commitRegionMeta(
   doc.revision += 1;
   doc.updatedAt = now;
   return { ok: true, doc, events: [] };
+}
+
+export interface ColoringCommitSpec {
+  catalog: ColorCatalogEntry[];
+  maxColors: number;
+  objective: ColoringObjective;
+  locks: Record<string, string>;
+}
+
+export interface ColoringCommitResult {
+  doc: ProjectDoc;
+  applied: Array<{ regionId: string; fromRgb: string; toRgb: string; entryId: string }>;
+  report: ReturnType<typeof reverifyColoring>;
+}
+
+function serializeColors(doc: ProjectDoc): string {
+  return doc.regions.map((r) => `${r.id}:${r.color}`).join('|');
+}
+
+/**
+ * 原子确认一份着色候选：
+ *  先在原稿上按真实共边独立重验（异色/锁/色数/无留白/目录内），
+ *  通过才克隆并「一次性」替换全部区域颜色、写单条 color 操作；
+ *  任一检查失败或候选区域对不上当前地图，返回错误且原稿颜色逐区不变。
+ *  取消（不调用本函数）天然保原色；临时预览从不进入本事务。
+ */
+export function commitColoring(
+  input: ProjectDoc,
+  assignment: Record<string, string>,
+  spec: ColoringCommitSpec,
+  current: Record<string, string | null>,
+  opId?: string,
+):
+  | { ok: true; result: ColoringCommitResult; events: OpEvent[] }
+  | { ok: false; error: OpError } {
+  const report = reverifyColoring(input, spec, assignment, current);
+  if (!report.ok) {
+    return {
+      ok: false,
+      error: {
+        code: 'coloring-reverify-failed',
+        message: `着色确认被独立重验拒绝，原稿颜色保留：${report.violations.slice(0, 4).map((v) => v.message).join('；')}`,
+      },
+    };
+  }
+  const before = serializeColors(input);
+  const doc = cloneDoc(input);
+  const byId = new Map(doc.regions.map((r) => [r.id, r]));
+  for (const rid of Object.keys(assignment)) {
+    if (!byId.has(rid)) {
+      return { ok: false, error: { code: 'coloring-unknown-region', message: `候选包含当前地图不存在的区域 ${rid}（旧候选不得回填新图），原稿保留` } };
+    }
+  }
+  const entryRgb = new Map(spec.catalog.map((e) => [e.id, e.rgb]));
+  const applied: ColoringCommitResult['applied'] = [];
+  for (const region of doc.regions) {
+    const entryId = assignment[region.id];
+    if (entryId === undefined) {
+      return { ok: false, error: { code: 'coloring-uncolored', message: `区域 ${region.id} 在候选中留白，确认拒绝并保原色` } };
+    }
+    const rgb = entryRgb.get(entryId);
+    if (rgb === undefined) {
+      return { ok: false, error: { code: 'coloring-out-of-catalog', message: `区域 ${region.id} 的色项 ${entryId} 不在目录中，原稿保留` } };
+    }
+    if (region.color !== rgb) applied.push({ regionId: region.id, fromRgb: region.color, toRgb: rgb, entryId });
+    region.color = rgb;
+  }
+  // 克隆体上再独立重验一次（双保险），并确认原稿未被改动
+  const report2 = reverifyColoring(doc, spec, assignment, current);
+  if (!report2.ok || serializeColors(input) !== before) {
+    return { ok: false, error: { code: 'coloring-atomic-failure', message: '原子替换终检失败，已放弃提交，原稿颜色保留' } };
+  }
+  const now = new Date().toISOString();
+  logOp(doc, {
+    opId: opId ?? `OP-COLOR-${doc.opLog.length + 1}`,
+    kind: 'color',
+    label: `确认自动着色：实际 ${report2.usedColorCount} 色、改动 ${applied.length} 区（${spec.objective === 'economy' ? '省色优先' : '保旧优先'}）`,
+    at: now,
+    regionIds: doc.regions.map((r) => r.id),
+    detail: '按稳定区域身份原子替换全区颜色；独立重验违规 0、留白 0、锁全部保留',
+  });
+  doc.revision += 1;
+  doc.updatedAt = now;
+  return {
+    ok: true,
+    result: { doc, applied, report: report2 },
+    events: [
+      {
+        kind: 'info',
+        message: `着色已原子确认：${doc.regions.length} 区一次性替换，实际 ${report2.usedColorCount} 色、改动 ${applied.length} 区，独立重验通过`,
+      },
+    ],
+  };
 }

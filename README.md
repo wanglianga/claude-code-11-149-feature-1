@@ -20,6 +20,15 @@ IndexedDB 保存工程。使用虚构的 12×6 矩形地块，**不连接任何�
   端点用精确正交投影落到被点边上）。
 - 点在边上时返回该边及**全部相邻区**，不猜最近区；内部点用精确射线规则；
   面积用有向鞋带和；总面积相等之外另有拓扑多重性 + 外边链接 + 288 个有理探针的实际无缝核验。
+- **分区自动着色（图着色）**：邻接直接取基础共享边地图，不依赖标签或几何简化——两区域只有
+  共享**正长度边**才算相邻，仅共顶点不要求异色。颜色只能来自用户给定的**有序不透明 RGB 目录**；
+  目录项按身份区分，但 **RGB 完全相同的项被折叠为同一色位**，不能用不同身份规避邻接。
+  回溯 + 约束传播**完整穷尽**：省色优先（先最少用色再少改区）或保旧优先（先少改已着色区再少用色），
+  应用默认选定单一主准则，同级按**稳定区号色索引向量**裁决；预算停只给完整可行候选与未完范围，
+  不宣称最优/无解。未着色是单独状态、不计改色基准；每区必须有目录色、相邻异色、锁色全部保留、
+  无留白。确认走**原子替换**（独立重验通过才一次性改全区，取消/失败保原色），并可导出
+  **SVG 色稿 + 色映射 JSON**（独立按真实共边重验异色、锁、色数与改动）。临时预览不持久化，
+  分区合并/新共享边使旧邻接与候选资格失效，旧候选不得回填新图。
 
 ---
 
@@ -77,10 +86,10 @@ docker run --rm -p 8080:80 rational-subdivision-workbench
 
 | 命令 | 作用 | 实际结果 |
 | --- | --- | --- |
-| `npm run verify` | 题目规定场景 + 失败用例 + 往返 + IndexedDB 的 **35 项**断言脚本（`scripts/verify-scenario.ts`，tsx 直接运行） | `合计 35 项：通过 35，失败 0` / `VERIFY_RESULT: ALL_PASS` |
-| `npm test` | Vitest：核心 38 项（含 31 项核验逐条 + 有理算术 + 版本作业守卫 + 审计计数 + 改名克隆回归）、IndexedDB 往返 1 项、jsdom App 交互 3 项 | `Test Files 3 passed (3)` / `Tests 42 passed (42)` |
+| `npm run verify` | 题目规定场景 + 失败用例 + 往返 + **自动着色 23 项** + IndexedDB 的 **58 项**断言脚本（`scripts/verify-scenario.ts`，tsx 直接运行） | `合计 58 项：通过 58，失败 0` / `VERIFY_RESULT: ALL_PASS` |
+| `npm test` | Vitest：核心核验逐条（含着色）+ 有理算术 + 版本作业守卫 + 审计计数 + 着色引擎/原子提交/导出/指纹、IndexedDB 往返、jsdom App 交互（含自动着色全链路） | `Test Files 4 passed (4)` / `Tests 81 passed (81)` |
 | `npm run smoke` | `react-dom/server` 渲染整个 App，捕获组件树渲染期错误 | `SSR_SMOKE: OK（全部关键界面文本存在）` |
-| `npm run build` | `tsc --noEmit`（strict + noUnusedLocals）+ `vite build` | 成功；产物 `dist/assets/index-*.js` ≈ 232 kB（gzip ≈ 80 kB）、CSS ≈ 16 kB |
+| `npm run build` | `tsc --noEmit`（strict + noUnusedLocals）+ `vite build` | 成功；产物 `dist/assets/index-*.js` ≈ 278 kB（gzip ≈ 98 kB）、CSS ≈ 20 kB |
 
 复现：
 
@@ -117,7 +126,7 @@ npm run build
     `{"__rat_rational__":true,"n":"...","d":"..."}`）保存→读入→`rebuildAndVerify`
     （方向归一、边身份同步、探针覆盖）全部通过；IndexedDB 保存/列表/读回/自动保存/删除往返通过。
 
-应用内 **「✔ 交付核验」** 弹窗会运行同一套核心 31 项检查（带版本守卫：核验期间文档若变更，
+应用内 **「✔ 交付核验」** 弹窗会运行同一套核心 54 项检查（含自动着色 23 项，带版本守卫：核验期间文档若变更，
 旧结果作废并提示，绝不回填）；底部状态栏有当前文档的实时拓扑校验与 revision。
 
 ---
@@ -147,11 +156,39 @@ npm run build
     点 **「合并所选两区」**。若不共边或并集有孔/多环，核心事务拒绝并提示，原稿不变。
     合并后新区域带 `mergedFrom` 来源，旧身份进墓碑与审计注册表，可撤销恢复。
 
+### 自动着色工作台（顶栏「🎨 自动着色」）
+
+- **邻接来源**：每次由当前地图的基础共享边（`buildEdgeTable`）实时重建，**不读区域名/标签、不做几何简化**；
+  只有共享**正长度边**的两区才相邻，仅共顶点（如中心相交四区的对角线两区）不连边、不要求异色。
+  点候选表中的区域名可展开**邻接证据**：逐一列出与每个邻区共享的真实共边规范键/edgeId，以及「仅共点」说明。
+- **配色规格**：
+  - **有序不透明 RGB 目录**：可增删、调色、排序；顺序即同级裁决的色位优先级。身份不同但 RGB 相同的项
+    会标「重复 RGB」并在搜索时折叠为同一色位，不能当作两种颜色规避邻接（调 RGB 不改身份会立即重核重复色）。
+  - **K**：最大可用色数（按不同 RGB 计，不能超过目录去重色位）；**锁色**：逐区指定必须保留的目录色；
+    **节点预算**：留空=完整穷尽，填正数则预算停。
+  - **主准则二选一（应用默认省色优先，无需先决策算法）**：省色优先=先最少用色再少改区；
+    保旧优先=先少改已着色区再少用色。同级一律按**稳定区号（字典序）的色索引向量**裁决，结果确定可复现。
+- **搜索结果与候选页**：明确区分 `optimal`（完整穷尽最优）、`unsat`（完整穷尽确无可着色方案，0 候选）、
+  `budget-exhausted`（只给已找到的完整可行候选与未完范围，不宣称最优/无解）、`invalid-spec`（规格硬错误）。
+  候选表逐区列当前色/候选色、**实际色数、变色区与原因、锁色保留、未着色首次赋色（不计改色）**。
+- **预览与违规边**：「预览候选」或点迷你色块做单区手动试色，都只是**临时预览**：画布按预览色渲染，
+  相邻同色的违规共边以**红色虚线**标出并在弹窗列出；预览不写工程、不自动保存，刷新/取消即弃，
+  不会被当作已采用。
+- **确认与导出**：「✓ 原子确认」先按真实共边**独立重验**（相邻异色、锁、色数 ≤ K、无留白、色在目录内），
+  通过才一次性替换全区颜色并写一条可撤销历史；取消或任何重验失败都保留原色。
+  「⬇ 导出」同时下载 **SVG 色稿**与**色映射 JSON**（含目录、规格、地图指纹、逐区色项/改动、邻接证据、
+  重验结论）；重验不过则阻止导出并在 SVG 标注红色违规。
+- **失效规则**：分区切分/合并/新共享边改变区域身份或邻接后，地图指纹变化，旧候选与预览立即失效、
+  不能回填新图；改 K/锁/目录 RGB/准则使规格指纹变化同样要求重搜。配色规格与搜索结果独立存 IndexedDB
+  （临时预览不存），刷新恢复时再按地图/规格指纹校验，失配即丢弃。
+- **内置演示**（弹窗顶部一键载入，图都由基础分割/模型不变量生成，邻接非预置）：
+  三竖条路径（当前红蓝绿，K=3 无锁：保旧=3 色改 0；省色=红蓝红 2 色改 1）、中心四区只共点（K=2 棋盘格可行）、
+  三邻接环 K=2（完整穷尽确无解）。
+
 ### 工程与数据
 
 - **自动保存**：每次提交（切分/合并/拖点/改名/设色/撤销重做）后 500ms 防抖写入
-  IndexedDB 的 `autosave-current`；重开页面自动恢复。
-- **💾 保存 IDB**：把当前工程按 `doc.id` upsert 到 `projects` 仓库；
+  IndexedDB 的 `autosave-current`；重开页面自动恢复。- **💾 保存 IDB**：把当前工程按 `doc.id` upsert 到 `projects` 仓库；
   **📂 已存工程**弹窗可打开/删除命名工程。
 - **⬇ 导出 JSON**：下载源工程文件（精确分数 + 域 + 顶点 + 区域环 + 边注册表 + 墓碑 + 操作日志），
   这是可独立读入重建的**源数据**；**⬆ 导入 JSON** 读入后执行 `rebuildAndVerify`
@@ -171,7 +208,10 @@ npm run build
 3. 切到「审计 / 关系」，查看边访问计数与 `E18 merge-removed`、墓碑记录。
 4. 按 `Ctrl+Z` 多次：合并撤销 → 中带·南/北重现；拖点撤销 → `V-MW` 回到 `(4,3)`；
    横切撤销 → 中带恢复为矩形。
-5. 点 **「✔ 交付核验」** 看 31 项核心检查全绿；或命令行 `npm run verify` 看 35 项。
+5. 点 **「🎨 自动着色」** → 顶部选「三竖条路径·红蓝绿」：保旧优先搜索得 3 色改 0；
+   切省色优先得红蓝红 2 色改 1，点区域名看邻接共边证据；「预览候选」→「原子确认」后画布变色且可撤销；
+   再选「三邻接环·K2 无解」看完整穷尽 `unsat`。
+6. 点 **「✔ 交付核验」** 看 54 项核心检查全绿（含自动着色 23 项）；或命令行 `npm run verify` 看 58 项。
 
 ---
 
@@ -186,10 +226,16 @@ src/
     serialize.ts        # 精确分数 JSON 序列化/反序列化、cloneDoc
     topology.ts         # buildEdgeTable 共边表、syncEdgeRegistry、validateDoc、probeCoverage、
                         # classifyPoint、neighborsOf、edgesAtVertex、rebuildAndVerify
-    ops.ts              # splitRegionByPolyline / mergeRegions / propose+commitVertexMove / 元数据
+    coloring.ts         # 真实共边邻接（仅正长度、仅共点不加边）、RGB 目录与重复色折叠、
+                        # 双主准则完整穷尽回溯+约束传播、向量裁决、预算停、独立重验、地图/目录/规格指纹
+    color-scenario.ts   # 着色确定性样例：三竖条路径/三邻接环/中心四区只共点/六竖条/重复 RGB 目录
+    color-verification.ts # 自动着色 23 项交付核验
+    color-export.ts     # 独立重验后导出 SVG 色稿 + 色映射 JSON
+    ops.ts              # splitRegionByPolyline / mergeRegions / propose+commitVertexMove / 元数据 /
+                        # commitColoring 原子确认（独立重验通过才一次性替换全区颜色）
     project.ts          # createInitialProject（默认 12×6 单区域）与调色板
     scenario.ts         # 题目规定的确定性六步基准流程（UI 演练与验证共用）
-    verification.ts     # 31 项核心检查（场景断言 + 失败用例 + 往返）
+    verification.ts     # 核心检查（场景断言 + 失败用例 + 往返 + 自动着色）
     audit.ts            # AuditLog（真实边访问计数）与 GeometryJobRunner（版本守卫）
     layout.ts           # SVG 显示变换（number 仅用于渲染；指针反算回 Rat）
     index.ts            # 桶导出
@@ -197,22 +243,24 @@ src/
     workbench.ts        # 可观察 store：文档/撤销重做栈/审计/自动保存/演练/核验版本守卫
     idb.ts              # IndexedDB projects + meta(autosave) 封装
   components/
-    App.tsx             # 布局与交互编排、快捷键、导入导出
-    MapCanvas.tsx       # SVG 画布：面/边/命中条/顶点拖拽/草稿/箭头/网格/缩放
+    App.tsx             # 布局与交互编排、快捷键、导入导出、自动着色弹窗挂载
+    MapCanvas.tsx       # SVG 画布：面/边/命中条/顶点拖拽/草稿/箭头/网格/缩放/着色预览与违规红边
     RegionPanel.tsx     # 区域清单、改名、设色、合并选区
     Inspector.tsx       # 区域/边/顶点检查器、邻区跳转、来源
     AuditPanel.tsx      # 访问计数、日志、边注册表、墓碑
+    ColoringModal.tsx   # 自动着色工作台：目录/K/锁/准则/预算、邻接证据、候选、预览、确认、导出
     Modals.tsx          # 已存工程弹窗、核验结果弹窗
     types.ts
   styles.css
   main.tsx
 scripts/
-  verify-scenario.ts    # npm run verify：35 项断言（含 IndexedDB），退出码即结论
+  verify-scenario.ts    # npm run verify：58 项断言（含自动着色与 IndexedDB），退出码即结论
   ssr-smoke.tsx         # npm run smoke：App SSR 渲染冒烟
 test/
-  workbench.test.ts     # 核心 37 项（含 31 项核验与作业守卫）
+  workbench.test.ts     # 核心核验逐条（含 23 项着色）与作业守卫、审计、改名回归
+  coloring.test.ts      # 着色引擎/原子提交/导出/指纹/实时违规边专项单测
   idb.test.ts           # IndexedDB 往返（fake-indexeddb）
-  app.dom.test.tsx      # jsdom + 真实 App 的演练/核验/拒绝链路（3 项）
+  app.dom.test.tsx      # jsdom + 真实 App 的演练/核验/拒绝/自动着色全链路（5 项）
 Dockerfile / docker-compose.yml / nginx.conf / .dockerignore
 ```
 

@@ -28,6 +28,7 @@ import {
   stepVertical8,
   stepMiddleHorizontal,
 } from './scenario';
+import { runColoringChecks } from './color-verification';
 import { canonicalKey, type ProjectDoc } from './model';
 
 export interface CheckResult {
@@ -408,5 +409,6 @@ export function runAllChecks(): CheckResult[] {
     ...runCanonicalChecks(),
     ...runFailureAndEdgeChecks(),
     ...runRoundtripChecks(),
+    ...runColoringChecks(),
   ];
 }

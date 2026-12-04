@@ -101,7 +101,7 @@ export function Inspector(props: InspectorProps) {
           <p className="muted">
             点击顶部「▶ 基准演练」自动执行：12×6 三竖带 → 中带横分 → 拖 V-MW 到 (9/2, 5/2)
             → 查询邻区 → 合并两中块。终态面积 西 51/2 + 中 45/2 + 东 24 = <strong>72</strong>。
-            命令行 <code>npm run verify</code> 可跑全部 35 项断言。
+            命令行 <code>npm run verify</code> 可跑全部 58 项断言（核心 54 + IndexedDB 4）。
           </p>
         </div>
       </aside>

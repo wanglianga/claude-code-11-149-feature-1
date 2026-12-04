@@ -21,6 +21,8 @@ interface MapCanvasProps {
   splitPoints: Pt[];
   mergePicks: string[];
   drag: DragState | null;
+  /** 自动着色临时预览：逐区覆盖 RGB 与违规共边键（不写 doc，刷新即弃） */
+  colorPreview?: { rgb: Record<string, string>; conflictKeys: Set<string> } | null;
   onSelect: (s: NonNullable<Selection>) => void;
   onBackground: () => void;
   onEdgeClick: (entry: EdgeTableEntry, world: Pt) => void;
@@ -49,7 +51,7 @@ function chevron(cx: number, cy: number, dx: number, dy: number, size: number): 
 }
 
 export function MapCanvas(props: MapCanvasProps) {
-  const { doc, tool, selection, splitPoints, mergePicks, drag } = props;
+  const { doc, tool, selection, splitPoints, mergePicks, drag, colorPreview } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<string | null>(null);
@@ -228,11 +230,13 @@ export function MapCanvas(props: MapCanvasProps) {
           const area = signedArea(pts);
           const label = ringLabelPoint(pts);
           const lp = view.toScreen(label);
+          const previewRgb = colorPreview?.rgb[region.id];
+          const faceFill = previewRgb ?? region.color;
           return (
             <g key={region.id}>
               <path
                 d={d}
-                fill={region.color}
+                fill={faceFill}
                 fillOpacity={isSelected ? 0.42 : isMergePick ? 0.4 : 0.26}
                 stroke="none"
                 className="region-face"
@@ -242,7 +246,7 @@ export function MapCanvas(props: MapCanvasProps) {
                   props.onRegionClick(region.id, worldFromEvent(e));
                 }}
               >
-                <title>{`${region.name}（${region.id}）面积 ${area.toString()}`}</title>
+                <title>{`${region.name}（${region.id}）面积 ${area.toString()}${previewRgb ? `｜临时预览 ${previewRgb}（未确认）` : ''}`}</title>
               </path>
               {(isSelected || isMergePick) && (
                 <path
@@ -275,14 +279,18 @@ export function MapCanvas(props: MapCanvasProps) {
           const isSelected = selectedEdgeKey === entry.key;
           const isHover = hoverEdge === entry.key;
           const isOuter = entry.uses.length === 1;
-          const stroke = isSelected ? '#1d4ed8' : isHover ? '#2563eb' : isOuter ? '#111827' : '#475569';
-          const width = isSelected ? 4.5 : isHover ? 3.2 : isOuter ? 2.6 : 1.8;
+          const isConflict = colorPreview?.conflictKeys.has(entry.key) ?? false;
+          const stroke = isConflict ? '#dc2626' : isSelected ? '#1d4ed8' : isHover ? '#2563eb' : isOuter ? '#111827' : '#475569';
+          const width = isConflict ? 4 : isSelected ? 4.5 : isHover ? 3.2 : isOuter ? 2.6 : 1.8;
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           return (
             <g key={`edge-${entry.key}`}>
-              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={width} strokeLinecap="round" />
+              {isConflict && (
+                <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#fecaca" strokeWidth={width + 5} strokeLinecap="round" opacity={0.6} pointerEvents="none" />
+              )}
+              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={width} strokeLinecap="round" strokeDasharray={isConflict ? '9 5' : undefined} />
               {/* 方向箭头：普通内边一个规范方向箭头；选中边按两侧使用方向各画一个并染区域色 */}
               {entry.uses.length === 2 && !isSelected && (
                 <polyline points={chevron(mid.x, mid.y, dx, dy, 6)} fill="none" stroke="#334155" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
@@ -410,6 +418,15 @@ export function MapCanvas(props: MapCanvasProps) {
       )}
       {drag && drag.report.ok && (
         <div className="canvas-alert ok">候选合法：覆盖恰一次、环简单正面积、无交叉/零长边；松手提交</div>
+      )}
+
+      {/* 自动着色临时预览提示（不写工程，刷新/取消即弃） */}
+      {colorPreview && (
+        <div className={`canvas-alert ${colorPreview.conflictKeys.size > 0 ? 'error' : 'ok'}`}>
+          {colorPreview.conflictKeys.size > 0
+            ? `着色临时预览：${colorPreview.conflictKeys.size} 条违规共边红色虚线标出；预览未确认，工程颜色未改`
+            : '着色临时预览中：仅显示候选/手动试色，未确认前不写入工程、不自动保存'}
+        </div>
       )}
 
       {/* 工具提示条 */}

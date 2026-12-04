@@ -1,5 +1,5 @@
 /**
- * 弹窗：IndexedDB 已存工程列表（打开/删除）与 35 项交付核验结果。
+ * 弹窗：IndexedDB 已存工程列表（打开/删除）与交付核验结果（核心 54 项，含自动着色 23 项）。
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
@@ -118,7 +118,7 @@ export function VerifyModal({ open, onClose }: { open: boolean; onClose: () => v
 
   return (
     <ModalShell title="交付核验（精确几何 · 规定场景 · 失败用例 · 往返）" onClose={onClose} wide>
-      {running && <p className="verify-running">正在运行 35 项检查（含有理探针覆盖与 IndexedDB 之外的核心断言）…</p>}
+      {running && <p className="verify-running">正在运行 {54} 项核心检查（含自动着色、有理探针覆盖与 IndexedDB 之外的核心断言）…</p>}
       {stale && (
         <p className="inline-error">核验期间文档发生了新版本变更：旧作业结果已按版本守卫丢弃，不会回填。请再次点击核验。</p>
       )}
@@ -127,7 +127,7 @@ export function VerifyModal({ open, onClose }: { open: boolean; onClose: () => v
           <div className={`verify-summary ${passed === total ? 'ok' : 'bad'}`}>
             {passed === total ? `✓ 全部 ${total} 项核心检查通过` : `${passed}/${total} 项通过`}
             <span className="muted small">
-              应用内核验为 {total} 项核心断言；命令行 <code>npm run verify</code> 另含 4 项 IndexedDB 往返，合计 35 项；<code>npm test</code> 运行全部单元与 DOM 交互测试
+              应用内核验为 {total} 项核心断言（含自动着色 23 项）；命令行 <code>npm run verify</code> 另含 4 项 IndexedDB 往返，合计 {total + 4} 项；<code>npm test</code> 运行全部单元与 DOM 交互测试
             </span>
           </div>
           <ul className="check-list">

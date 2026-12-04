@@ -1,6 +1,6 @@
 /**
  * UI 渲染冒烟（无需浏览器）：用 react-dom/server 渲染 App 初始界面，
- * 捕获组件树渲染期的类型/引用/ hooks 错误。交互逻辑由 core 的 35 项检查覆盖。
+ * 捕获组件树渲染期的类型/引用/ hooks 错误。交互逻辑由 core 的核验检查覆盖。
  * 运行：npm run smoke
  */
 import { renderToString } from 'react-dom/server';
